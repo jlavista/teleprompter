@@ -136,7 +136,7 @@ class TeleprompterTests(unittest.TestCase):
         self.page = self.context.new_page()
         self.page.on("pageerror", lambda error: self.errors.append(str(error)))
         self.page.goto(self.url)
-        expect(self.page.locator("#app-version")).to_have_text("v2026.11.29.1 (ready)")
+        expect(self.page.locator("#app-version")).to_have_text("v2026.11.29.2 (ready)")
         expect(self.page.locator("#notice")).to_be_hidden()
         self.assertEqual(self.page.evaluate("window.captureCalls.length"), 0)
 
@@ -187,10 +187,12 @@ class TeleprompterTests(unittest.TestCase):
     def start_recording(self):
         self.page.locator("#record").click()
         expect(self.page.locator("#camera-status")).to_have_text("RECORDING", timeout=15000)
-        expect(self.page.locator("#stop-recording")).to_be_enabled()
+        expect(self.page.locator("#record")).to_have_text("End Video")
+        expect(self.page.locator("#record")).to_be_enabled()
 
     def finish(self, partial=False):
-        self.page.locator("#stop-recording").click()
+        expect(self.page.locator("#record")).to_have_text("End Video")
+        self.page.locator("#record").click()
         self.wait_for_take(partial)
 
     def wait_for_take(self, partial=False):
@@ -199,6 +201,10 @@ class TeleprompterTests(unittest.TestCase):
         self.assertTrue(self.page.evaluate("window.testStreams.every(stream => stream.getTracks().every(track => track.readyState === 'ended'))"))
         self.assertIsNone(self.page.locator("#camera-preview").evaluate("video => video.srcObject"))
         self.assertGreater(self.page.locator("#take-video").evaluate("video => video.videoWidth"), 0)
+        expect(self.page.locator("#take-video")).to_be_focused()
+        expect(self.page.locator("#take-video")).to_be_in_viewport(ratio=.5)
+        expect(self.page.locator("#record")).to_have_text("Record Video")
+        self.assertIsNone(self.page.evaluate("document.fullscreenElement"))
 
     def download_and_play(self, extension="webm"):
         with self.page.expect_download() as pending:
@@ -323,6 +329,7 @@ class TeleprompterTests(unittest.TestCase):
         self.settings()
         self.enable_camera()
         self.start_recording()
+        self.assertEqual(self.page.evaluate("window.captureCalls.length"), 1)
         self.page.wait_for_timeout(850)
         self.page.locator("#pause-recording").click()
         expect(self.page.locator("#camera-status")).to_have_text("RECORDING PAUSED")
@@ -350,9 +357,13 @@ class TeleprompterTests(unittest.TestCase):
             self.skipTest("This browser does not advertise MP4 encoding.")
         self.script()
         self.settings(format="mp4", countdown="3")
-        self.enable_camera()
+        if self.page.locator("#fullscreen").is_enabled():
+            self.page.locator("#fullscreen").click()
+            self.wait_until("document.fullscreenElement?.id === 'stage'")
         self.page.locator("#record").click()
+        expect(self.page.locator("#record")).to_have_text("End Video")
         expect(self.page.locator("#countdown-overlay")).to_be_visible()
+        self.assertEqual(self.page.evaluate("window.captureCalls.length"), 1)
         self.assertEqual(self.page.evaluate("window.testRecorders.length"), 0)
         expect(self.page.locator("#script-editor")).to_be_disabled()
         expect(self.page.locator("#camera-status")).to_have_text("RECORDING", timeout=15000)
@@ -362,7 +373,7 @@ class TeleprompterTests(unittest.TestCase):
         self.download_and_play("mp4")
 
     def test_mirroring_never_changes_saved_camera_orientation(self):
-        self.open(COLORED_CAMERA)
+        self.open(COLORED_CAMERA, viewport={"width": 390, "height": 844})
         self.script()
         self.settings(format="auto")
         self.page.locator("#mirror-script").check()
@@ -378,23 +389,32 @@ class TeleprompterTests(unittest.TestCase):
 
     def test_permission_denial_cancellation_late_grant_and_retry(self):
         self.script()
+        self.settings()
         self.page.evaluate("window.failCamera = 'NotAllowedError'")
-        self.page.locator("#camera-toggle").click()
+        self.page.locator("#record").click()
         expect(self.page.locator("#notice")).to_contain_text("was not allowed")
         expect(self.page.locator("#play")).to_be_enabled()
-        expect(self.page.locator("#record")).to_be_disabled()
+        expect(self.page.locator("#record")).to_be_enabled()
+        expect(self.page.locator("#record")).to_have_text("Record Video")
         self.page.evaluate("window.failCamera = ''; window.deferCamera = true")
-        self.page.locator("#camera-toggle").click()
+        self.page.locator("#record").click()
+        expect(self.page.locator("#record")).to_have_text("End Video")
         expect(self.page.locator("#camera-toggle")).to_have_text("Cancel camera request")
-        self.page.locator("#camera-toggle").click()
-        self.page.evaluate("window.resolveCameraRequest()")
-        self.wait_until("window.testStreams.length > 0 && window.testStreams.every(stream => stream.getTracks().every(track => track.readyState === 'ended'))")
+        self.page.evaluate("window.canceledRequest = window.resolveCameraRequest")
+        self.page.locator("#record").click()
         expect(self.page.locator("#camera-status")).to_have_text("Camera off")
         expect(self.page.locator("#camera-window")).to_be_hidden()
-        self.page.evaluate("window.deferCamera = false")
-        self.enable_camera()
-        self.page.locator("#camera-toggle").click()
-        expect(self.page.locator("#camera-status")).to_have_text("Camera off")
+        self.page.locator("#record").click()
+        expect(self.page.locator("#camera-toggle")).to_have_text("Cancel camera request")
+        self.page.evaluate("window.canceledRequest()")
+        self.wait_until("window.testStreams.length === 1 && window.testStreams[0].getTracks().every(track => track.readyState === 'ended')")
+        expect(self.page.locator("#record")).to_have_text("End Video")
+        self.assertEqual(self.page.evaluate("window.testRecorders.length"), 0)
+        self.page.evaluate("window.resolveCameraRequest()")
+        expect(self.page.locator("#camera-status")).to_have_text("RECORDING", timeout=15000)
+        self.page.wait_for_timeout(1300)
+        self.page.keyboard.press("r")
+        self.wait_for_take()
 
     def test_countdown_cancel_and_encoder_failure_keep_existing_take(self):
         self.settings()
@@ -412,6 +432,15 @@ class TeleprompterTests(unittest.TestCase):
         expect(self.page.locator("#countdown-overlay")).to_be_hidden()
         self.assertEqual(self.page.locator("#take-video").get_attribute("src"), original_url)
         self.assertEqual(self.page.evaluate("window.testRecorders.length"), 1)
+        self.page.once("dialog", lambda dialog: dialog.accept())
+        self.page.locator("#record").click()
+        expect(self.page.locator("#countdown-overlay")).to_be_visible()
+        self.page.locator("#record").click()
+        expect(self.page.locator("#countdown-overlay")).to_be_hidden()
+        expect(self.page.locator("#camera-status")).to_have_text("Camera off")
+        self.assertEqual(self.page.locator("#take-video").get_attribute("src"), original_url)
+        self.assertEqual(self.page.evaluate("window.testRecorders.length"), 1)
+        self.assertTrue(self.page.evaluate("window.testStreams.every(stream => stream.getTracks().every(track => track.readyState === 'ended'))"))
         self.settings(countdown="0")
         self.page.evaluate("window.failEncoder = true")
         self.page.once("dialog", lambda dialog: dialog.accept())
@@ -443,7 +472,7 @@ class TeleprompterTests(unittest.TestCase):
         self.start_recording()
         self.page.wait_for_timeout(1200)
         self.page.evaluate("""async () => {
-          const {RECORDING_LIMIT} = await import('./media.js?v=2026.11.29.1');
+          const {RECORDING_LIMIT} = await import('./media.js?v=2026.11.29.2');
           const reportedFullBuffer = new Blob([], {type: 'video/webm'});
           Object.defineProperty(reportedFullBuffer, 'size', {value: RECORDING_LIMIT + 1});
           window.testRecorders.at(-1).dispatchEvent(new BlobEvent('dataavailable', {data: reportedFullBuffer}));
@@ -463,6 +492,7 @@ class TeleprompterTests(unittest.TestCase):
         self.open("Object.defineProperty(navigator, 'mediaDevices', {value: undefined});")
         self.script()
         expect(self.page.locator("#camera-toggle")).to_be_disabled()
+        expect(self.page.locator("#record")).to_be_disabled()
         expect(self.page.locator("#play")).to_be_enabled()
 
 

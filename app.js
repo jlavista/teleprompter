@@ -1,15 +1,15 @@
-import { Prompter, readScriptFile, validateScript, timeLabel } from "./reader.js?v=2026.11.29.1";
-import { VideoCapture, supportedFormats, captureIssue } from "./media.js?v=2026.11.29.1";
+import { Prompter, readScriptFile, validateScript, timeLabel } from "./reader.js?v=2026.11.29.2";
+import { VideoCapture, supportedFormats, captureIssue } from "./media.js?v=2026.11.29.2";
 
 const $ = id => document.getElementById(id);
 const state = {
   disposed: false, importing: false, importId: 0, scriptValid: true, scriptDirty: false,
-  scriptName: "", countdown: null, finalizing: false, lastTake: null, previewCancel: null,
+  scriptName: "", recordRequest: null, countdown: null, finalizing: false, lastTake: null, previewCancel: null,
   message: "Add a script to begin. Camera access is optional for practice.", transientUrls: new Set(),
 };
 const reader = new Prompter($("reader-scroll"), $("reader-text"), $("stage"));
 const capture = new VideoCapture($("camera-preview"));
-const sample = "Welcome to your teleprompter.\n\nTake a breath. Look toward the camera, and speak naturally.\n\nYou can adjust the speed while you read. Make the text larger, narrow the reading area, or mirror the script for teleprompter glass.\n\nPractice first. When you are ready, enable your camera and record a take. The countdown gives you a moment to get comfortable.\n\nPause the recording if you need a break. Your script pauses with it.\n\nWhen you are finished, stop and download your video. Your words, your camera, and your recordings stay right here on your device.";
+const sample = "Welcome to your teleprompter.\n\nTake a breath. Look toward the camera, and speak naturally.\n\nYou can adjust the speed while you read. Make the text larger, narrow the reading area, or mirror the script for teleprompter glass.\n\nPractice first. When you are ready, press Record Video. Your camera starts automatically, and the countdown gives you a moment to get comfortable.\n\nPause the recording if you need a break. Your script pauses with it.\n\nWhen you are finished, press End Video to review and download your take. Your words, your camera, and your recordings stay right here on your device.";
 let lastReaderUpdate = 0;
 let wakeLock = null;
 let wakePending = false;
@@ -21,7 +21,7 @@ function text(id, value) {
   if ($(id).textContent !== value) $(id).textContent = value;
 }
 
-function busy() { return capture.busy || !!state.countdown || state.finalizing; }
+function busy() { return capture.busy || !!state.recordRequest || !!state.countdown || state.finalizing; }
 function bytesLabel(bytes) {
   if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   return bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} B`;
@@ -40,12 +40,13 @@ function renderStatus() {
   if (state.countdown) message = "Get ready. Nothing is recorded until the countdown finishes.";
   else if (capture.phase === "starting") message = "Starting the video encoder...";
   else if (capture.phase === "recording") message = reader.playing
-    ? "Recording video and scrolling. Stop when you finish speaking."
+    ? "Recording video and scrolling. Press End Video when you finish speaking."
     : reader.progress >= .9999
-      ? "End of script. The camera is still recording; stop when you finish speaking."
+      ? "End of script. The camera is still recording; press End Video when you finish speaking."
       : "The script is paused, but the camera is still recording.";
   else if (capture.phase === "paused") message = "Recording is paused. Resume recording when you are ready.";
   else if (capture.phase === "stopping" || state.finalizing) message = "Preparing your take. Camera and microphone are off.";
+  else if (state.recordRequest) message = "Getting your camera ready. Allow camera access to record, or press End Video to cancel.";
   else if (capture.pending) message = "Opening your camera. You can cancel this request.";
   else if (reader.playing) message = capture.ready ? "Practice mode. Camera preview is on, but nothing is being recorded." : "Practice mode. Camera and microphone are off.";
   text("stage-status", message);
@@ -59,24 +60,26 @@ function renderCounters() {
 function renderControls() {
   if (state.disposed) return;
   const locked = busy();
+  const recording = capture.busy || !!state.recordRequest || !!state.countdown;
+  const finishing = capture.phase === "stopping" || state.finalizing;
   const scriptLocked = locked || state.importing;
   for (const id of ["choose-script", "script-file", "script-editor", "sample-script"]) $(id).disabled = scriptLocked;
   $("clear-script").disabled = scriptLocked || !$("script-editor").value;
   $("download-script").disabled = state.importing || !$("script-editor").value.trim();
-  $("play").disabled = !reader.words || !state.scriptValid || state.importing || !!state.countdown || state.finalizing || ["starting", "stopping"].includes(capture.phase);
+  $("play").disabled = !reader.words || !state.scriptValid || state.importing || !!state.recordRequest || !!state.countdown || state.finalizing || ["starting", "stopping"].includes(capture.phase);
   text("play", reader.playing ? "Pause script" : "Play script");
-  $("restart").disabled = !reader.words || !!state.countdown || state.finalizing;
-  $("script-position").disabled = !reader.words || !!state.countdown || state.finalizing;
+  $("restart").disabled = !reader.words || !!state.recordRequest || !!state.countdown || state.finalizing;
+  $("script-position").disabled = !reader.words || !!state.recordRequest || !!state.countdown || state.finalizing;
   $("camera-toggle").disabled = !!captureIssue() || state.finalizing || !!state.countdown || capture.phase === "stopping";
-  text("camera-toggle", capture.pending ? "Cancel camera request" : capture.stream ? capture.busy ? "Stop & turn camera off" : "Turn camera off" : "Enable camera");
+  text("camera-toggle", capture.pending ? "Cancel camera request" : capture.stream ? capture.busy ? "Stop & turn camera off" : "Turn camera off" : "Preview camera");
   $("capture-settings").disabled = locked || capture.pending;
   $("microphone-device").disabled = locked || capture.pending || !$("use-microphone").checked;
-  $("record").disabled = !capture.ready || locked || !state.scriptValid || state.importing || !supportedFormats($("use-microphone").checked).length;
+  $("record").disabled = finishing || (!recording && (capture.pending || !state.scriptValid || state.importing || !!captureIssue() || !supportedFormats($("use-microphone").checked).length));
+  text("record", finishing ? "Preparing video..." : recording ? "End Video" : "Record Video");
   $("pause-recording").disabled = !["recording", "paused"].includes(capture.phase);
   text("pause-recording", capture.phase === "paused" ? "Resume recording" : "Pause recording");
-  $("stop-recording").disabled = !capture.busy || capture.phase === "stopping";
   $("discard-take").disabled = locked;
-  $("take-panel").hidden = !state.lastTake || capture.busy || !!state.countdown;
+  $("take-panel").hidden = !state.lastTake || recording;
   $("camera-window").hidden = !capture.stream || !$("show-preview").checked;
   $("camera-preview").classList.toggle("selfie", $("mirror-preview").checked);
   $("countdown-overlay").hidden = !state.countdown;
@@ -180,6 +183,15 @@ async function receiveTake(result) {
     state.finalizing = false;
     if (!state.disposed) renderControls();
   }
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+  } catch (error) {
+    showError(`Your video is ready, but full screen could not close automatically. Exit full screen to review it. ${error.message}`);
+    return;
+  }
+  if (state.disposed || state.lastTake !== take || busy()) return;
+  $("take-panel").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+  $("take-video").focus({ preventScroll: true });
 }
 
 capture.onChange = () => {
@@ -213,7 +225,7 @@ function applyScript(value, name = "") {
   $("script-editor").value = value;
   $("script-error").hidden = true;
   reader.setText(value);
-  status("Script ready. Set your pace, practice, or enable your camera to record.");
+  status("Script ready. Set your pace, practice, or press Record Video.");
   renderControls();
 }
 
@@ -283,7 +295,7 @@ function refreshFormats() {
   $("video-format").replaceChildren(...options);
   $("video-format").value = previous === "auto" || formats.includes(previous) ? previous : "auto";
   text("capture-support", captureIssue() || (formats.length
-    ? "Enable the camera to grant permission. Recording uses your browser's own video encoder."
+    ? "Record Video enables your camera automatically. Use Preview camera to check your framing first."
     : "This browser cannot record supported video formats. You can still practice with the teleprompter."));
 }
 
@@ -319,46 +331,79 @@ async function enableCamera() {
     audio: $("use-microphone").checked, quality: $("video-quality").value,
   });
   if (ready) {
-    status(`Camera preview is on. ${$("use-microphone").checked ? "Microphone audio is enabled." : "Microphone audio is off."} Nothing is recorded until you press Record video.`);
+    status(`Camera preview is on. ${$("use-microphone").checked ? "Microphone audio is enabled." : "Microphone audio is off."} Nothing is recorded until you press Record Video.`);
     await refreshDevices();
   }
+  return ready && capture.ready;
 }
 
 function toggleCamera() {
   clearError();
   if (capture.pending || capture.stream) {
     const pending = capture.pending;
+    state.recordRequest = null;
     capture.disable();
     status(pending ? "Camera request canceled. Any late camera permission will be released." : "Camera and microphone are off.");
   } else return enableCamera();
 }
 
-function startRecording() {
+async function startRecording() {
   if (busy()) throw new Error("Finish the current recording or countdown first.");
-  if (!capture.ready) throw new Error("Enable your camera before recording.");
+  if (state.importing) throw new Error("Wait for the script to finish loading.");
   if (!state.scriptValid) throw new Error("Fix the script error before recording.");
+  const issue = captureIssue();
+  if (issue) throw new Error(issue);
+  if (!supportedFormats($("use-microphone").checked).length) throw new Error("This browser cannot record supported video formats. You can still practice with the teleprompter.");
   if (state.lastTake && !window.confirm("Start a new take? The current video will be removed from this tab when recording starts. Download it first if you want to keep it.")) return;
   clearError();
   $("take-video").pause();
   reader.pause();
   const seconds = Number($("countdown-seconds").value);
   if (![0, 3, 5, 10].includes(seconds)) throw new Error("Choose an available countdown.");
-  if (!seconds) { capture.start($("video-format").value); return; }
-  const countdown = { deadline: performance.now() + seconds * 1000, timer: null };
-  state.countdown = countdown;
-  text("countdown-number", String(seconds));
-  countdown.timer = setInterval(() => {
-    if (state.countdown !== countdown || state.disposed) return;
-    const remaining = Math.ceil((countdown.deadline - performance.now()) / 1000);
-    text("countdown-number", String(Math.max(0, remaining)));
-    if (remaining <= 0) {
-      clearInterval(countdown.timer);
-      state.countdown = null;
-      run(() => capture.start($("video-format").value));
-      renderControls();
-    }
-  }, 100);
+  const request = {};
+  state.recordRequest = request;
   renderControls();
+  try {
+    if (!capture.ready && !await enableCamera()) return;
+    if (state.disposed || state.recordRequest !== request) return;
+    if (!seconds) { capture.start($("video-format").value); return; }
+    const countdown = { deadline: performance.now() + seconds * 1000, timer: null };
+    state.countdown = countdown;
+    text("countdown-number", String(seconds));
+    countdown.timer = setInterval(() => {
+      if (state.countdown !== countdown || state.disposed) return;
+      const remaining = Math.ceil((countdown.deadline - performance.now()) / 1000);
+      text("countdown-number", String(Math.max(0, remaining)));
+      if (remaining <= 0) {
+        clearInterval(countdown.timer);
+        state.countdown = null;
+        run(() => capture.start($("video-format").value));
+        renderControls();
+      }
+    }, 100);
+  } finally {
+    if (state.recordRequest === request) state.recordRequest = null;
+    renderControls();
+  }
+}
+
+function endRecording() {
+  const pending = !!state.recordRequest;
+  state.recordRequest = null;
+  reader.pause();
+  cancelCountdown();
+  if (capture.busy) capture.stop();
+  else {
+    capture.disable();
+    status(pending ? "Recording request canceled. Any late camera access will be released." : "Recording canceled. Camera and microphone are off.");
+  }
+  renderControls();
+}
+
+function toggleRecording() {
+  clearError();
+  if (state.recordRequest || state.countdown || capture.busy) endRecording();
+  else return startRecording();
 }
 
 function cancelCountdown() {
@@ -396,7 +441,7 @@ async function toggleFullscreen() {
 }
 
 async function updateWakeLock() {
-  const wanted = !state.disposed && $("keep-awake").checked && !document.hidden && (reader.playing || capture.busy || !!state.countdown);
+  const wanted = !state.disposed && $("keep-awake").checked && !document.hidden && (reader.playing || capture.busy || !!state.recordRequest || !!state.countdown);
   if (wanted === wakeWanted) return;
   wakeWanted = wanted;
   const attempt = ++wakeAttempt;
@@ -482,9 +527,8 @@ $("script-position").addEventListener("blur", renderReader);
 $("play").addEventListener("click", () => run(() => { toggleReader(); $("reader-scroll").focus({ preventScroll: true }); }));
 $("restart").addEventListener("click", () => reader.seek(0));
 $("camera-toggle").addEventListener("click", () => run(toggleCamera));
-$("record").addEventListener("click", () => run(startRecording));
+$("record").addEventListener("click", () => run(toggleRecording));
 $("pause-recording").addEventListener("click", () => run(pauseRecording));
-$("stop-recording").addEventListener("click", () => { reader.pause(); capture.stop(); });
 $("cancel-countdown").addEventListener("click", cancelCountdown);
 $("fullscreen").addEventListener("click", () => run(toggleFullscreen));
 for (const id of ["camera-device", "microphone-device", "use-microphone", "video-quality"]) $(id).addEventListener("change", () => {
@@ -502,7 +546,7 @@ $("download-video").addEventListener("click", () => {
 $("discard-take").addEventListener("click", () => {
   if (state.lastTake && window.confirm("Discard this take from the browser? Download it first if you want to keep it.")) {
     clearTake();
-    status("Take discarded. Enable the camera when you are ready for another recording.");
+    status("Take discarded. Press Record Video when you are ready for another recording.");
     renderControls();
   }
 });
@@ -514,6 +558,7 @@ document.addEventListener("fullscreenchange", () => {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     reader.pause();
+    if (state.recordRequest) endRecording();
     if (state.countdown) cancelCountdown();
     status(capture.busy ? "The script paused while the tab was hidden. Recording continues until you stop it." : "The script paused while this tab was hidden.");
   }
@@ -524,7 +569,8 @@ document.addEventListener("keydown", event => {
   const key = event.key.toLowerCase();
   if (key === "escape") {
     reader.pause();
-    cancelCountdown();
+    if (state.recordRequest) endRecording();
+    else cancelCountdown();
     run(() => { if (document.fullscreenElement) return document.exitFullscreen(); });
     return;
   }
@@ -534,9 +580,7 @@ document.addEventListener("keydown", event => {
   event.preventDefault();
   if (key === " ") { if (!$("play").disabled) run(toggleReader); }
   else if (key === "r") {
-    if (state.countdown) cancelCountdown();
-    else if (capture.busy) { reader.pause(); capture.stop(); }
-    else run(startRecording);
+    if (!$("record").disabled) run(toggleRecording);
   } else if (key === "m") {
     $("mirror-script").checked = !$("mirror-script").checked;
     applyReadingSettings();
@@ -558,6 +602,7 @@ window.addEventListener("beforeunload", event => {
 });
 window.addEventListener("pagehide", () => {
   state.disposed = true;
+  state.recordRequest = null;
   state.importId += 1;
   clearInterval(counters);
   if (state.countdown) clearInterval(state.countdown.timer);
@@ -586,4 +631,4 @@ refreshFormats();
 applyReadingSettings();
 renderReader();
 renderControls();
-text("app-version", "v2026.11.29.1 (ready)");
+text("app-version", "v2026.11.29.2 (ready)");
