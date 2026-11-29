@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="A private browser teleprompter with adjustable scrolling, mirrored text, webcam recording, and local video downloads.">
+  <meta name="theme-color" content="#f5f7fb">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'none'; worker-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>JustTools / Teleprompter</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css?v=2026.11.29.1">
+  <script type="module" src="boot.js?v=2026.11.29.1"></script>
+</head>
+<body>
+  <main class="page">
+    <header class="brand">
+      <span class="brand-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="13" height="12" rx="2"/><path d="m16 8 5-3v10l-5-3M6 8h7M6 12h5M9.5 16v4M6 20h7"/></svg></span>
+      <span class="brand-name"><a href="https://jlavista.github.io/just-tools/" aria-label="JustTools home">JustTools</a> / Teleprompter</span>
+      <span class="badge">NO UPLOADS</span>
+      <p class="brand-tagline">Your words. Your camera. Your pace. Everything stays in your browser.</p>
+    </header>
+    <section class="intro" aria-labelledby="page-title">
+      <p class="eyebrow">A LITTLE CONFIDENCE ON CAMERA</p>
+      <h1 id="page-title">Look up.<br><span>Stay on script.</span></h1>
+      <p>Practice at your own pace, or record a take. Mirror the text for teleprompter glass, not your saved video.</p>
+    </section>
+
+    <div class="workspace">
+      <aside class="sidebar" aria-label="Script and recording settings">
+        <section id="script-panel" class="panel" aria-labelledby="script-title">
+          <span class="step">01 / YOUR WORDS</span><h2 id="script-title">Your script.</h2>
+          <input id="script-file" type="file" accept=".txt,.md,text/plain,text/markdown" hidden disabled>
+          <button id="choose-script" class="drop-zone" type="button" disabled><strong>Choose text file</strong><span>or drop a .txt or .md file</span></button>
+          <p class="hint">Up to 1 MB and 100,000 characters. UTF-8 or UTF-16 text. Markdown is read as plain text.</p>
+          <label for="script-editor">Or paste and edit your script</label>
+          <textarea id="script-editor" rows="9" placeholder="What would you like to say?" spellcheck="true" disabled></textarea>
+          <div class="small-actions">
+            <button id="sample-script" class="text-button" type="button" disabled>Try a sample</button>
+            <button id="download-script" class="text-button" type="button" disabled>Download text</button>
+            <button id="clear-script" class="text-button" type="button" disabled>Clear</button>
+          </div>
+          <p id="script-meta" class="hint">0 words</p>
+          <p id="script-error" class="error" role="alert" hidden></p>
+        </section>
+
+        <details class="panel settings" open>
+          <summary>Make it easy to read</summary>
+          <label for="font-size">Text size <output id="font-size-value">44 px</output></label>
+          <input id="font-size" type="range" min="24" max="96" value="44" disabled>
+          <label for="line-spacing">Line spacing <output id="line-spacing-value">1.5</output></label>
+          <input id="line-spacing" type="range" min="12" max="22" value="15" disabled>
+          <label for="reading-width">Reading width <output id="reading-width-value">84%</output></label>
+          <input id="reading-width" type="range" min="45" max="96" value="84" disabled>
+          <label for="reader-theme">Reading colors</label>
+          <select id="reader-theme" disabled><option value="dark">Light text / dark screen</option><option value="light">Dark text / light screen</option></select>
+          <label class="check"><input id="show-guide" type="checkbox" checked disabled> Show reading guide</label>
+          <label class="check"><input id="keep-awake" type="checkbox" checked disabled> Keep screen awake while in use</label>
+          <p id="wake-status" class="hint">Screen sleep support depends on your browser.</p>
+        </details>
+
+        <details class="panel settings" open>
+          <summary>Camera &amp; recording</summary>
+          <p id="capture-support" class="hint">Checking browser recording support...</p>
+          <fieldset id="capture-settings" disabled>
+            <legend class="sr-only">Capture settings</legend>
+            <label for="camera-device">Camera</label>
+            <select id="camera-device"><option value="">Default / front camera</option></select>
+            <label class="check"><input id="use-microphone" type="checkbox" checked> Record microphone audio</label>
+            <label for="microphone-device">Microphone</label>
+            <select id="microphone-device"><option value="">Default microphone</option></select>
+            <label for="video-quality">Preferred video quality</label>
+            <select id="video-quality"><option value="480">480p / smaller files</option><option value="720" selected>720p / balanced</option><option value="1080">1080p / more detail</option></select>
+            <label for="video-format">Video format</label>
+            <select id="video-format"><option value="auto">Automatic</option></select>
+            <label for="countdown-seconds">Recording countdown</label>
+            <select id="countdown-seconds"><option value="0">No countdown</option><option value="3" selected>3 seconds</option><option value="5">5 seconds</option><option value="10">10 seconds</option></select>
+            <label class="check"><input id="start-from-top" type="checkbox" checked> Start the script from the beginning</label>
+          </fieldset>
+          <label class="check"><input id="show-preview" type="checkbox" checked disabled> Show camera preview</label>
+          <label class="check"><input id="mirror-preview" type="checkbox" checked disabled> Mirror preview only (selfie view)</label>
+          <p id="device-help" class="hint">Device names appear after permission. Changing a device, microphone, or quality restarts the preview.</p>
+          <p class="hint">The download contains camera video and optional microphone audio, never the on-screen script. Each take stops around 256 MB to limit browser memory.</p>
+        </details>
+      </aside>
+
+      <div class="workbench">
+        <section id="stage" class="stage" aria-label="Teleprompter" data-theme="dark">
+          <div class="stage-heading">
+            <div class="capture-indicator"><span id="capture-dot" class="capture-dot" aria-hidden="true"></span><span id="camera-status" role="status">Camera off</span><time id="record-time" aria-label="Recorded duration">00:00</time></div>
+            <div class="stage-actions">
+              <button id="camera-toggle" class="stage-button" type="button" disabled>Enable camera</button>
+              <button id="fullscreen" class="stage-button" type="button" aria-pressed="false" disabled>Full screen</button>
+            </div>
+          </div>
+          <div class="reading-area">
+            <div id="reader-scroll" class="reader-scroll" tabindex="0" role="region" aria-label="Scrolling script">
+              <div id="reader-text" class="reader-text" dir="auto" hidden></div>
+            </div>
+            <div id="reading-guide" class="reading-guide" aria-hidden="true" hidden></div>
+            <div id="reader-empty" class="reader-empty"><strong>A little preparation. A better take.</strong><p>Choose a text file, paste your script, or try the sample.</p></div>
+            <div id="camera-window" class="camera-window" hidden><video id="camera-preview" autoplay muted playsinline aria-label="Live camera preview"></video><span>PREVIEW ONLY</span></div>
+            <div id="countdown-overlay" class="countdown-overlay" hidden><p>Recording starts in</p><strong id="countdown-number" role="status" aria-live="polite">3</strong><button id="cancel-countdown" class="stage-button" type="button">Cancel countdown</button></div>
+          </div>
+          <div class="reader-controls">
+            <div class="play-row">
+              <button id="play" class="button play-button" type="button" disabled>Play script</button>
+              <button id="restart" class="stage-button" type="button" disabled>Back to start</button>
+              <label class="check mirror-control"><input id="mirror-script" type="checkbox" disabled> Mirror script for glass</label>
+            </div>
+            <label for="speed">Approx. reading speed <output id="speed-value">140 words/min</output></label>
+            <input id="speed" type="range" min="40" max="300" step="5" value="140" disabled>
+            <label for="script-position" class="position-label"><span>Script position</span><output id="reading-time">00:00 remaining</output></label>
+            <input id="script-position" type="range" min="0" max="1000" value="0" disabled>
+            <div class="record-row">
+              <button id="record" class="button record-button" type="button" disabled>Record video</button>
+              <button id="pause-recording" class="stage-button" type="button" disabled>Pause recording</button>
+              <button id="stop-recording" class="stage-button" type="button" disabled>Stop recording</button>
+              <span id="record-size" class="stage-hint"></span>
+            </div>
+            <p id="stage-status" class="stage-hint" role="status" aria-live="polite">Add a script to begin. Camera access is optional for practice.</p>
+            <p id="notice" class="error" role="alert" hidden></p>
+          </div>
+        </section>
+
+        <details class="shortcuts">
+          <summary>Keyboard shortcuts &amp; tips</summary>
+          <p><kbd>Space</kbd> Play / pause script &nbsp; <kbd>R</kbd> Record / stop &nbsp; <kbd>M</kbd> Mirror script &nbsp; <kbd>F</kbd> Full screen</p>
+          <p><kbd>&uarr;</kbd> / <kbd>&darr;</kbd> Adjust speed &nbsp; <kbd>Home</kbd> Back to start &nbsp; <kbd>Esc</kbd> Pause / cancel countdown / exit full screen</p>
+          <p>Shortcuts do not interrupt typing or form controls. Scroll or drag the position slider to reposition; this pauses the script, not the camera. Switching tabs also pauses the script. Recording continues until you stop it. Word counts and reading speed are approximate.</p>
+        </details>
+
+        <section id="take-panel" class="panel take-panel" aria-labelledby="take-title" hidden>
+          <div class="section-heading"><div><span class="step">03 / KEEP THE TAKE</span><h2 id="take-title">Your last take.</h2></div><span id="take-badge" class="badge">PREPARING</span></div>
+          <video id="take-video" controls playsinline preload="auto" aria-label="Recorded video"></video>
+          <p id="take-meta" class="hint"></p>
+          <p id="take-warning" class="warning" role="alert" hidden></p>
+          <div class="take-actions"><a id="download-video" class="button primary">Download video</a><button id="discard-take" class="text-button danger-text" type="button">Discard take</button></div>
+          <p class="hint">Download to keep this video. A new take replaces this one only after you confirm and recording starts.</p>
+        </section>
+      </div>
+    </div>
+
+    <footer>
+      <p>No accounts, uploads, analytics, external fonts, or runtime CDNs. Camera and microphone access is requested only when you enable it. Stop recording to release both devices.</p>
+      <p>Scripts and takes are not stored by the app. Download your work before clearing, reloading, or leaving this tab.</p>
+      <p><span id="app-version">v2026.11.29.1 (loading...)</span> &middot; <a href="https://github.com/jlavista/teleprompter" target="_blank" rel="noopener noreferrer">Source code</a> &middot; <a href="README.md">About this teleprompter</a></p>
+    </footer>
+    <noscript><p class="error">Enable JavaScript to use the teleprompter and record locally.</p></noscript>
+  </main>
+</body>
+</html>
