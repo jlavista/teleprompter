@@ -149,11 +149,12 @@ class TeleprompterTests(unittest.TestCase):
         self.context = None
         self.open()
 
-    def open(self, extra="", viewport=None):
+    def open(self, extra="", viewport=None, user_agent=None):
         if self.context:
             self.context.close()
         self.context = self.browser.new_context(
             viewport=viewport or {"width": 1440, "height": 1050},
+            user_agent=user_agent,
             permissions=["camera", "microphone"], accept_downloads=True,
         )
         self.context.add_init_script(INSTRUMENT + "\n" + extra)
@@ -161,7 +162,7 @@ class TeleprompterTests(unittest.TestCase):
         self.page = self.context.new_page()
         self.page.on("pageerror", lambda error: self.errors.append(str(error)))
         self.page.goto(self.url)
-        expect(self.page.locator("#app-version")).to_have_text("v2026.11.30.1 (ready)")
+        expect(self.page.locator("#app-version")).to_have_text("v2026.11.30.2 (ready)")
         expect(self.page.locator("#notice")).to_be_hidden()
         self.assertEqual(self.page.evaluate("window.captureCalls.length"), 0)
 
@@ -529,6 +530,61 @@ class TeleprompterTests(unittest.TestCase):
         self.assertEqual(len(data), payload["size"])
         self.assertEqual(self.page.locator("#take-video").get_attribute("src"), url)
 
+    def test_apple_mobile_download_uses_native_save_without_changing_other_devices(self):
+        for device, touch_points, native_save in [
+            ("iPhone 13", 5, True),
+            ("Desktop Safari", 5, True),
+            ("Desktop Safari", 0, False),
+            ("Pixel 5", 5, False),
+        ]:
+            with self.subTest(device=device, touch_points=touch_points):
+                touch = f"Object.defineProperty(navigator, 'maxTouchPoints', {{value: {touch_points}}});"
+                self.open(COLORED_CAMERA + NATIVE_SHARING + touch,
+                          viewport={"width": 390, "height": 844},
+                          user_agent=self.playwright.devices[device]["user_agent"])
+                extension = "mp4" if self.page.locator("#video-format option[value='mp4']").count() else "webm"
+                self.settings(format="auto")
+                self.start_recording()
+                self.page.wait_for_timeout(1300)
+                self.finish()
+                if not native_save:
+                    self.download_and_play(extension)
+                    self.assertEqual(self.page.evaluate("window.shareCalls.length"), 0)
+                    continue
+                url = self.page.locator("#take-video").get_attribute("src")
+                downloads, popups = [], []
+                self.page.on("download", lambda download, saved=downloads: saved.append(download))
+                self.page.on("popup", lambda popup, opened=popups: opened.append(popup))
+                self.page.locator("#download-video").click()
+                self.assertEqual(self.page.evaluate("window.shareCalls.length"), 1)
+                expect(self.page.locator("#download-video")).to_have_attribute("aria-disabled", "true")
+                expect(self.page.locator("#record")).to_be_disabled()
+                self.page.evaluate("window.rejectShare(new DOMException('Synthetic cancellation', 'AbortError'))")
+                expect(self.page.locator("#save-status")).to_contain_text("canceled")
+                expect(self.page.locator("#record")).to_be_enabled()
+                self.assertTrue(self.page.evaluate("""() => {
+                  const event = new Event("beforeunload", {cancelable: true});
+                  window.dispatchEvent(event);
+                  return event.defaultPrevented;
+                }"""))
+                self.assertEqual(self.page.locator("#take-video").get_attribute("src"), url)
+                self.page.locator("#download-video").click()
+                self.page.evaluate("window.rejectShare(new DOMException('Synthetic save failure', 'DataError'))")
+                expect(self.page.locator("#save-error")).to_contain_text("Could not save/share")
+                expect(self.page.locator("#save-status")).to_contain_text("Open video")
+                expect(self.page.locator("#save-status")).not_to_contain_text("Try Download video")
+                self.assertEqual(self.page.locator("#take-video").get_attribute("src"), url)
+                self.page.locator("#download-video").click()
+                self.page.evaluate("window.resolveShare()")
+                expect(self.page.locator("#save-status")).to_contain_text("Save/share requested")
+                self.assertEqual(self.page.evaluate("window.shareCalls.length"), 3)
+                self.assertTrue(self.page.evaluate("""() => window.shareCalls.every(call =>
+                  call.active && call.data.files[0] === window.shareCalls[0].data.files[0]
+                  && call.data.files[0].name === document.getElementById('download-video').download)"""))
+                self.assertEqual(downloads, [])
+                self.assertEqual(popups, [])
+                self.assertEqual(self.page.locator("#take-video").get_attribute("src"), url)
+
     def test_automatic_webm_fallback_and_download_without_file_sharing(self):
         webm_only = r"""
           const nativeSupport = MediaRecorder.isTypeSupported.bind(MediaRecorder);
@@ -538,7 +594,8 @@ class TeleprompterTests(unittest.TestCase):
             with self.subTest(share_support=share_support):
                 sharing = NATIVE_SHARING + ("navigator.share = undefined; navigator.canShare = undefined;"
                     if share_support == "missing" else "window.shareFileSupported = false;")
-                self.open(COLORED_CAMERA + sharing + webm_only)
+                self.open(COLORED_CAMERA + sharing + webm_only,
+                          user_agent=self.playwright.devices["iPhone 13"]["user_agent"])
                 self.settings(format="auto")
                 self.assertEqual(self.page.locator("#video-format option[value='mp4']").count(), 0)
                 self.page.locator("#use-microphone").uncheck()
@@ -654,7 +711,7 @@ class TeleprompterTests(unittest.TestCase):
         self.start_recording()
         self.page.wait_for_timeout(1200)
         self.page.evaluate("""async () => {
-          const {RECORDING_LIMIT} = await import('./media.js?v=2026.11.30.1');
+          const {RECORDING_LIMIT} = await import('./media.js?v=2026.11.30.2');
           const reportedFullBuffer = new Blob([], {type: 'video/webm'});
           Object.defineProperty(reportedFullBuffer, 'size', {value: RECORDING_LIMIT + 1});
           window.testRecorders.at(-1).dispatchEvent(new BlobEvent('dataavailable', {data: reportedFullBuffer}));

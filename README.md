@@ -58,9 +58,11 @@ Reading speed is estimated from the word count and rendered scroll distance. It 
 
 ### Saving on iPhone
 
-Use Safari with **Automatic** or **MP4** selected before recording. After **End Video**, select **Save / Share video**, then **Save Video** to keep it in Photos or **Save to Files**, if those destinations are offered. Available destinations depend on iOS, the browser, and the actual video format; a Photos option is not guaranteed.
+Use Safari with **Automatic** or **MP4** selected before recording. After **End Video**, select **Download video** or **Save / Share video**, then **Save Video** to keep it in Photos or **Save to Files**, if those destinations are offered. Available destinations depend on iOS, the browser, and the actual video format; a Photos option is not guaranteed.
 
-**Download video** remains available and normally saves into Files / Downloads, not Photos. If downloading fails or opens a player instead, try **Open video** and that player's save/share controls. These links keep the original app tab open; leave it open until saving finishes.
+On iPhone and iPad, both buttons use the same native save sheet when file sharing is available, rather than relying on a Blob download link. Desktop and Android downloads remain direct browser downloads. If the browser cannot share the recorded file, **Download video** still offers its normal download behavior.
+
+If saving fails, try **Open video** and that player's save/share controls. It opens a new tab and keeps the original app tab open; leave the original tab open until saving finishes.
 
 The share button appears only when the browser reports that it can share the actual recorded file. The file is prepared before the click, with its real container type and filename, and its recorded bytes are not converted. Canceling or failing to share leaves the take available for retry or download. Starting or discarding a take is locked while a share request is pending. A successful share request means a handoff to the system, not proof that the destination finished saving.
 
@@ -82,7 +84,7 @@ Shortcuts do not intercept typing, select/range controls, or native video contro
 
 Scripts, camera video, and microphone audio are processed locally. The app has no uploads, analytics, external fonts, runtime CDNs, cookies, service worker, or browser-storage persistence. The web host receives ordinary requests for application files, not script or recording contents.
 
-**Save / Share video** opens the device's sharing interface only after an explicit click. Choosing another app or a cloud destination can send the recorded video there; the script is not included.
+Native saving/sharing opens the device's sharing interface only after an explicit click. Choosing another app or a cloud destination can send the recorded video there; the script is not included.
 
 Camera and microphone access is requested only when you select Record Video or Preview camera. The live preview is muted to prevent feedback. Closing the workspace releases capture tracks, video URLs, and the screen wake lock.
 
@@ -103,7 +105,7 @@ Camera and microphone access is requested only when you select Record Video or P
 
 The tests use fictional text and isolated Chromium/Edge sessions with synthetic camera and microphone devices. They never open the user's browser profile or actual capture devices. Real native video encoding, downloading, decoding, microphone inclusion, portrait/landscape display proportions, and saved-frame orientation are exercised.
 
-Native sharing is simulated to check file bytes, filename and MIME type, user activation, cancellation, failures, retry, and protection of a pending take. These tests do not exercise a physical iPhone or its Photos / Files share destinations.
+Native sharing is simulated to check file bytes, filename and MIME type, user activation, cancellation, failures, retry, and protection of a pending take. The suite covers iPhone and desktop-mode iPad download routing, while checking that desktop and Android downloads remain direct. These tests do not exercise a physical iPhone or its Photos / Files share destinations.
 
 From this folder, with Python and the dependencies in `tests\requirements.txt` available:
 

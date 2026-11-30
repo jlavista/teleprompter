@@ -1,5 +1,5 @@
-import { Prompter, readScriptFile, validateScript, timeLabel } from "./reader.js?v=2026.11.30.1";
-import { VideoCapture, supportedFormats, captureIssue } from "./media.js?v=2026.11.30.1";
+import { Prompter, readScriptFile, validateScript, timeLabel } from "./reader.js?v=2026.11.30.2";
+import { VideoCapture, supportedFormats, captureIssue } from "./media.js?v=2026.11.30.2";
 
 const $ = id => document.getElementById(id);
 const state = {
@@ -176,7 +176,7 @@ async function receiveTake(result) {
   $("download-video").download = take.filename;
   $("open-video").href = take.url;
   text("save-help", take.shareable
-    ? "On iPhone, choose Save / Share video, then Save Video (Photos) or Save to Files if offered. Download video and Open video are also available."
+    ? "On iPhone and iPad, Download video and Save / Share video open the same save sheet. Choose Save Video (Photos) or Save to Files if offered. Other devices can also download directly."
     : "Download video saves a file, not directly to Photos. If downloading does not work, use Open video and the player's save/share controls. For iPhone, MP4 works best; open this tool in Safari if needed.");
   text("download-video", "Download video");
   text("take-badge", "PREPARING");
@@ -214,6 +214,12 @@ function canShareFile(file) {
   return typeof navigator.share === "function" && typeof navigator.canShare === "function" && navigator.canShare({ files: [file] });
 }
 
+function downloadUsesShareSheet(take) {
+  // Desktop-mode iPadOS identifies as a Mac, but still reports a touchscreen.
+  return take.shareable && (/iPhone|iPad|iPod/u.test(navigator.userAgent)
+    || (/Macintosh/u.test(navigator.userAgent) && navigator.maxTouchPoints > 1));
+}
+
 function showSaveError(message) {
   text("save-error", message);
   $("save-error").hidden = false;
@@ -242,7 +248,9 @@ async function shareVideo() {
     if (error.name === "AbortError") {
       text("save-status", "Sharing was canceled or no sharing app was available. Your video is still here.");
     } else {
-      text("save-status", "Your video is still here. Try Download video or Open video instead.");
+      text("save-status", downloadUsesShareSheet(take)
+        ? "Your video is still here. Try Open video and use the player's save/share controls."
+        : "Your video is still here. Try Download video or Open video instead.");
       showSaveError(`Could not save/share the video. ${error.message}`);
     }
   } finally {
@@ -598,6 +606,11 @@ $("keep-awake").addEventListener("change", updateWakeLock);
 $("share-video").addEventListener("click", shareVideo);
 $("download-video").addEventListener("click", event => {
   if (!state.lastTake || busy()) { event.preventDefault(); return; }
+  if (downloadUsesShareSheet(state.lastTake)) {
+    event.preventDefault();
+    shareVideo();
+    return;
+  }
   $("save-error").hidden = true;
   state.lastTake.downloadRequested = true;
   text("save-status", "Download requested. Check Files / Downloads on iPhone. Keep this tab open until saving finishes.");
@@ -696,4 +709,4 @@ refreshFormats();
 applyReadingSettings();
 renderReader();
 renderControls();
-text("app-version", "v2026.11.30.1 (ready)");
+text("app-version", "v2026.11.30.2 (ready)");
