@@ -1,15 +1,15 @@
-import { Prompter, readScriptFile, validateScript, timeLabel } from "./reader.js?v=2026.11.29.2";
-import { VideoCapture, supportedFormats, captureIssue } from "./media.js?v=2026.11.29.2";
+import { Prompter, readScriptFile, validateScript, timeLabel } from "./reader.js?v=2026.11.30.1";
+import { VideoCapture, supportedFormats, captureIssue } from "./media.js?v=2026.11.30.1";
 
 const $ = id => document.getElementById(id);
 const state = {
   disposed: false, importing: false, importId: 0, scriptValid: true, scriptDirty: false,
-  scriptName: "", recordRequest: null, countdown: null, finalizing: false, lastTake: null, previewCancel: null,
+  scriptName: "", recordRequest: null, countdown: null, finalizing: false, sharePending: false, lastTake: null, previewCancel: null,
   message: "Add a script to begin. Camera access is optional for practice.", transientUrls: new Set(),
 };
 const reader = new Prompter($("reader-scroll"), $("reader-text"), $("stage"));
 const capture = new VideoCapture($("camera-preview"));
-const sample = "Welcome to your teleprompter.\n\nTake a breath. Look toward the camera, and speak naturally.\n\nYou can adjust the speed while you read. Make the text larger, narrow the reading area, or mirror the script for teleprompter glass.\n\nPractice first. When you are ready, press Record Video. Your camera starts automatically, and the countdown gives you a moment to get comfortable.\n\nPause the recording if you need a break. Your script pauses with it.\n\nWhen you are finished, press End Video to review and download your take. Your words, your camera, and your recordings stay right here on your device.";
+const sample = "Welcome to your teleprompter.\n\nTake a breath. Look toward the camera, and speak naturally.\n\nYou can adjust the speed while you read. Make the text larger, narrow the reading area, or mirror the script for teleprompter glass.\n\nPractice first. When you are ready, press Record Video. Your camera starts automatically, and the countdown gives you a moment to get comfortable.\n\nPause the recording if you need a break. Your script pauses with it.\n\nWhen you are finished, press End Video to review and save your take. Nothing leaves your device unless you choose to share your video.";
 let lastReaderUpdate = 0;
 let wakeLock = null;
 let wakePending = false;
@@ -21,7 +21,7 @@ function text(id, value) {
   if ($(id).textContent !== value) $(id).textContent = value;
 }
 
-function busy() { return capture.busy || !!state.recordRequest || !!state.countdown || state.finalizing; }
+function busy() { return capture.busy || !!state.recordRequest || !!state.countdown || state.finalizing || state.sharePending; }
 function bytesLabel(bytes) {
   if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   return bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} B`;
@@ -70,16 +70,23 @@ function renderControls() {
   text("play", reader.playing ? "Pause script" : "Play script");
   $("restart").disabled = !reader.words || !!state.recordRequest || !!state.countdown || state.finalizing;
   $("script-position").disabled = !reader.words || !!state.recordRequest || !!state.countdown || state.finalizing;
-  $("camera-toggle").disabled = !!captureIssue() || state.finalizing || !!state.countdown || capture.phase === "stopping";
+  $("camera-toggle").disabled = !!captureIssue() || state.finalizing || state.sharePending || !!state.countdown || capture.phase === "stopping";
   text("camera-toggle", capture.pending ? "Cancel camera request" : capture.stream ? capture.busy ? "Stop & turn camera off" : "Turn camera off" : "Preview camera");
   $("capture-settings").disabled = locked || capture.pending;
   $("microphone-device").disabled = locked || capture.pending || !$("use-microphone").checked;
-  $("record").disabled = finishing || (!recording && (capture.pending || !state.scriptValid || state.importing || !!captureIssue() || !supportedFormats($("use-microphone").checked).length));
+  $("record").disabled = finishing || state.sharePending || (!recording && (capture.pending || !state.scriptValid || state.importing || !!captureIssue() || !supportedFormats($("use-microphone").checked).length));
   text("record", finishing ? "Preparing video..." : recording ? "End Video" : "Record Video");
   $("pause-recording").disabled = !["recording", "paused"].includes(capture.phase);
   text("pause-recording", capture.phase === "paused" ? "Resume recording" : "Pause recording");
   $("discard-take").disabled = locked;
   $("take-panel").hidden = !state.lastTake || recording;
+  $("share-video").hidden = !state.lastTake?.shareable;
+  $("share-video").disabled = locked || !state.lastTake;
+  text("share-video", state.sharePending ? "Opening save options..." : "Save / Share video");
+  for (const id of ["download-video", "open-video"]) {
+    $(id).setAttribute("aria-disabled", String(locked || !state.lastTake));
+    $(id).tabIndex = locked || !state.lastTake ? -1 : 0;
+  }
   $("camera-window").hidden = !capture.stream || !$("show-preview").checked;
   $("camera-preview").classList.toggle("selfie", $("mirror-preview").checked);
   $("countdown-overlay").hidden = !state.countdown;
@@ -123,6 +130,10 @@ function clearTake() {
   $("take-video").load();
   $("download-video").removeAttribute("href");
   $("download-video").removeAttribute("download");
+  $("open-video").removeAttribute("href");
+  text("save-status", "");
+  text("save-error", "");
+  $("save-error").hidden = true;
   state.lastTake = null;
   $("take-panel").hidden = true;
 }
@@ -152,16 +163,21 @@ async function receiveTake(result) {
   reader.pause();
   state.finalizing = true;
   clearTake();
-  const mime = result.blob.type.toLowerCase();
+  const mime = result.blob.type.split(";")[0].trim().toLowerCase();
   const extension = mime.includes("webm") ? "webm" : mime.includes("mp4") ? "mp4" : mime.includes("matroska") ? "mkv" : "bin";
+  const filename = `teleprompter-${new Date().toISOString().slice(0, 19).replace(/[T:]/gu, "-")}.${extension}`;
+  const file = new File([result.blob], filename, { type: mime || "application/octet-stream" });
   const take = {
-    ...result, url: URL.createObjectURL(result.blob), downloadRequested: false,
-    filename: `teleprompter-${new Date().toISOString().slice(0, 19).replace(/[T:]/gu, "-")}.${extension}`,
+    ...result, file, filename, url: URL.createObjectURL(file), downloadRequested: false, shareable: canShareFile(file),
   };
   state.lastTake = take;
   $("take-video").src = take.url;
   $("download-video").href = take.url;
   $("download-video").download = take.filename;
+  $("open-video").href = take.url;
+  text("save-help", take.shareable
+    ? "On iPhone, choose Save / Share video, then Save Video (Photos) or Save to Files if offered. Download video and Open video are also available."
+    : "Download video saves a file, not directly to Photos. If downloading does not work, use Open video and the player's save/share controls. For iPhone, MP4 works best; open this tool in Safari if needed.");
   text("download-video", "Download video");
   text("take-badge", "PREPARING");
   $("take-badge").classList.remove("warning");
@@ -178,7 +194,7 @@ async function receiveTake(result) {
     text("take-badge", previewWarning ? "PREVIEW UNAVAILABLE" : result.warning ? "PARTIAL TAKE" : "READY TO DOWNLOAD");
     $("take-badge").classList.toggle("warning", !!warnings.length);
     if (previewWarning) text("download-video", "Download captured data");
-    status(warnings.length ? "The take needs review. Read the notice below before using the captured file." : "Your take is ready. Camera and microphone are off. Review and download the video.");
+    status(warnings.length ? "The take needs review. Read the notice below before using the captured file." : "Your take is ready. Camera and microphone are off. Review and save the video.");
   } finally {
     state.finalizing = false;
     if (!state.disposed) renderControls();
@@ -192,6 +208,47 @@ async function receiveTake(result) {
   if (state.disposed || state.lastTake !== take || busy()) return;
   $("take-panel").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
   $("take-video").focus({ preventScroll: true });
+}
+
+function canShareFile(file) {
+  return typeof navigator.share === "function" && typeof navigator.canShare === "function" && navigator.canShare({ files: [file] });
+}
+
+function showSaveError(message) {
+  text("save-error", message);
+  $("save-error").hidden = false;
+}
+
+async function shareVideo() {
+  const take = state.lastTake;
+  if (!take || busy()) {
+    showSaveError("Wait until the video and any current save operation are ready.");
+    return;
+  }
+  $("save-error").hidden = true;
+  text("save-status", "");
+  try {
+    if (!canShareFile(take.file)) throw new Error("This browser cannot share this file.");
+    state.sharePending = true;
+    $("take-video").pause();
+    renderControls();
+    text("save-status", "Choose a save location or sharing app. Keep this tab open until it finishes.");
+    await navigator.share({ files: [take.file] });
+    if (state.disposed || state.lastTake !== take) return;
+    take.downloadRequested = true;
+    text("save-status", "Save/share requested. Check the chosen location or app before discarding this video.");
+  } catch (error) {
+    if (state.disposed || state.lastTake !== take) return;
+    if (error.name === "AbortError") {
+      text("save-status", "Sharing was canceled or no sharing app was available. Your video is still here.");
+    } else {
+      text("save-status", "Your video is still here. Try Download video or Open video instead.");
+      showSaveError(`Could not save/share the video. ${error.message}`);
+    }
+  } finally {
+    state.sharePending = false;
+    if (!state.disposed) renderControls();
+  }
 }
 
 capture.onChange = () => {
@@ -230,7 +287,7 @@ function applyScript(value, name = "") {
 }
 
 async function importScript(files) {
-  if (busy()) throw new Error("Stop the current recording or countdown before replacing the script.");
+  if (busy()) throw new Error("Finish the current recording, countdown, or save operation before replacing the script.");
   if (files.length !== 1) throw new Error("Choose one text file at a time.");
   const id = ++state.importId;
   state.importing = true;
@@ -291,7 +348,7 @@ function saveScript() {
 function refreshFormats() {
   const previous = $("video-format").value;
   const formats = supportedFormats($("use-microphone").checked);
-  const options = [new Option("Automatic (best browser support)", "auto"), ...formats.map(format => new Option(`${format === "webm" ? "WebM" : "MP4"} (.${format})`, format))];
+  const options = [new Option("Automatic (MP4 when supported)", "auto"), ...formats.map(format => new Option(`${format === "webm" ? "WebM" : "MP4"} (.${format})`, format))];
   $("video-format").replaceChildren(...options);
   $("video-format").value = previous === "auto" || formats.includes(previous) ? previous : "auto";
   text("capture-support", captureIssue() || (formats.length
@@ -348,13 +405,13 @@ function toggleCamera() {
 }
 
 async function startRecording() {
-  if (busy()) throw new Error("Finish the current recording or countdown first.");
+  if (busy()) throw new Error("Finish the current recording, countdown, or save operation first.");
   if (state.importing) throw new Error("Wait for the script to finish loading.");
   if (!state.scriptValid) throw new Error("Fix the script error before recording.");
   const issue = captureIssue();
   if (issue) throw new Error(issue);
   if (!supportedFormats($("use-microphone").checked).length) throw new Error("This browser cannot record supported video formats. You can still practice with the teleprompter.");
-  if (state.lastTake && !window.confirm("Start a new take? The current video will be removed from this tab when recording starts. Download it first if you want to keep it.")) return;
+  if (state.lastTake && !window.confirm("Start a new take? The current video will be removed from this tab when recording starts. Save it first if you want to keep it.")) return;
   clearError();
   $("take-video").pause();
   reader.pause();
@@ -538,13 +595,21 @@ for (const id of ["camera-device", "microphone-device", "use-microphone", "video
 });
 for (const id of ["show-preview", "mirror-preview"]) $(id).addEventListener("change", renderControls);
 $("keep-awake").addEventListener("change", updateWakeLock);
-$("download-video").addEventListener("click", () => {
-  if (!state.lastTake) return;
+$("share-video").addEventListener("click", shareVideo);
+$("download-video").addEventListener("click", event => {
+  if (!state.lastTake || busy()) { event.preventDefault(); return; }
+  $("save-error").hidden = true;
   state.lastTake.downloadRequested = true;
+  text("save-status", "Download requested. Check Files / Downloads on iPhone. Keep this tab open until saving finishes.");
   status("Video download requested. Keep this tab open until your browser finishes saving it.");
 });
+$("open-video").addEventListener("click", event => {
+  if (!state.lastTake || busy()) { event.preventDefault(); return; }
+  $("save-error").hidden = true;
+  text("save-status", "Opening the video in a new tab. Use its save/share controls, and keep this original tab open until the video is saved.");
+});
 $("discard-take").addEventListener("click", () => {
-  if (state.lastTake && window.confirm("Discard this take from the browser? Download it first if you want to keep it.")) {
+  if (state.lastTake && window.confirm("Discard this take from the browser? Save it first if you want to keep it.")) {
     clearTake();
     status("Take discarded. Press Record Video when you are ready for another recording.");
     renderControls();
@@ -631,4 +696,4 @@ refreshFormats();
 applyReadingSettings();
 renderReader();
 renderControls();
-text("app-version", "v2026.11.29.2 (ready)");
+text("app-version", "v2026.11.30.1 (ready)");
